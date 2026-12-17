@@ -714,21 +714,18 @@ function render({ model, el }) {
     cT.innerHTML = `${fmtClock.format(t)}<small>${zoneName(t)}</small>`;
     cD.textContent = `${fmtDate.format(t)}, ${GM ? "GMGSI global mosaic" : "GOES-East"}`;
     const newest = st.ring.at(-1);
-    if (!st.window.live) {
-      const last = newest ? Date.parse(newest.start) : t.getTime();
-      cAge.textContent = last > t.getTime()
-        ? `Past window, ${span((last - t.getTime()) / 1000)} before its last scan.`
-        : "Past window, its last scan.";
-    } else if (GM && newest && newest.id === st.cur) {
+    // Only the latest frame of a live window gets a third line: how old it is. Elsewhere
+    // the timeline and the Window button already say where the frame sits.
+    if (!st.window.live || !newest || newest.id !== st.cur) {
+      cAge.textContent = "";
+    } else if (GM) {
       cAge.innerHTML = `Latest hour, <b>${span((Date.now() - t.getTime()) / 1000)} old</b>. GMGSI posts each hour about 2.5 h late.`;
-    } else if (newest && newest.id === st.cur) {
+    } else {
       const age = (Date.now() - Date.parse(f.meta.end)) / 1000;
       const due = CADENCE_S - age;
       const mins = Math.ceil(due / 60);
       const next = due > 15 ? `Next due in about ${mins} min.` : due > -60 ? "Next due now." : `Next is ${span(-due)} late.`;
       cAge.innerHTML = `Scan ended <b>${span(age)} ago</b>. ${next}`;
-    } else if (newest) {
-      cAge.textContent = `${span((Date.parse(newest.start) - t.getTime()) / 1000)} before the latest ${GM ? "hour" : "scan"}.`;
     }
     cAge.classList.toggle("live", st.live);
   }
