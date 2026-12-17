@@ -1,0 +1,22 @@
+{
+  "name": "goes-live-monitor-widget",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild src/widget.js --bundle --format=esm --minify --target=es2022 --outfile=../live_widget.js"
+  },
+  "dependencies": {
+    "@deck.gl/core": "9.4.2",
+    "@deck.gl/geo-layers": "9.4.2",
+    "@deck.gl/layers": "9.4.2",
+    "@deck.gl/mesh-layers": "9.4.2",
+    "@developmentseed/deck.gl-raster": "0.10.0",
+    "@developmentseed/morecantile": "0.10.0",
+    "@luma.gl/core": "9.4.2",
+    "@luma.gl/engine": "9.4.2",
+    "@luma.gl/shadertools": "9.4.2",
+    "@luma.gl/webgl": "9.4.2",
+    "delaunator": "5.1.0",
+    "esbuild": "0.28.2"
+  }
+}
