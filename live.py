@@ -28,7 +28,7 @@ def _(mo):
 
     The map fills the window. **X** or **Esc** brings it back into the notebook, **F**
     gives it the whole screen, **Space** plays or pauses, **Left** and **Right** step,
-    **L** goes back to the newest scan, **H** hides the controls.
+    **L** goes back to the latest scan, **H** hides the controls.
 
     **Window** (bottom right) sets how far back playback goes, 1 to 24 hours, and when
     it ends: now, following new scans as they land, or any past date and time. Long

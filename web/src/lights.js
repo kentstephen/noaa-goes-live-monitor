@@ -16,14 +16,15 @@ uniform lightsUniforms {
   float gain;
   vec4 sun;
   vec4 place;
+  float mono;
 } lights;
 `,
-  uniformTypes: { gain: "f32", sun: "vec4<f32>", place: "vec4<f32>" },
+  uniformTypes: { gain: "f32", sun: "vec4<f32>", place: "vec4<f32>", mono: "f32" },
 };
 
 class LightsBitmapLayer extends BitmapLayer {
   static layerName = "LightsBitmapLayer";
-  static defaultProps = { gain: 1, sun: [0, 1, 0, 0] };
+  static defaultProps = { gain: 1, sun: [0, 1, 0, 0], mono: 0 };
 
   getShaders() {
     const s = super.getShaders();
@@ -39,6 +40,7 @@ class LightsBitmapLayer extends BitmapLayer {
   float g = dot(c, vec3(0.2126, 0.7152, 0.0722));
   c = g + (1.0 - 0.45 * lit) * (c - g);
   color.rgb = c * lights.gain;
+  color.rgb = mix(color.rgb, vec3(dot(color.rgb, vec3(0.2126, 0.7152, 0.0722))), lights.mono);
   if (lights.sun.w > 0.5) {
     // Full only after twilight (solar zenith 98, sun 8 degrees down), gone by zenith 88 (sun 2 degrees up).
     float lon = radians(mix(lights.place.x, lights.place.y, geometry.uv.x));
@@ -55,13 +57,14 @@ class LightsBitmapLayer extends BitmapLayer {
     const [w, s, e, n] = this.props.bounds;
     const merc = (d) => Math.log(Math.tan(Math.PI / 4 + (d * Math.PI) / 360));
     const place = [w, e, merc(n), merc(s)];
-    for (const m of this.getModels()) m.shaderInputs.setProps({ lights: { gain: this.props.gain, sun: this.props.sun, place } });
+    for (const m of this.getModels()) m.shaderInputs.setProps({ lights: { gain: this.props.gain, sun: this.props.sun, place, mono: this.props.mono } });
     super.draw(opts);
   }
 }
 
 // sun: from gmgsi.js sunUniform(); its last value turns the daytime fade on.
-export function lightsLayer(gain, sun = [0, 1, 0, 0], parameters = undefined) {
+// mono: 1 draws the lights in grayscale.
+export function lightsLayer(gain, sun = [0, 1, 0, 0], parameters = undefined, mono = 0) {
   return new TileLayer({
     id: "lights",
     parameters,
@@ -70,11 +73,11 @@ export function lightsLayer(gain, sun = [0, 1, 0, 0], parameters = undefined) {
     maxZoom: 8,
     tileSize: 256,
     maxRequests: 12,
-    updateTriggers: { renderSubLayers: [gain, ...sun] },
+    updateTriggers: { renderSubLayers: [gain, mono, ...sun] },
     renderSubLayers: (props) => {
       const { west, south, east, north } = props.tile.bbox;
       return new LightsBitmapLayer(props, {
-        data: undefined, image: props.data, bounds: [west, south, east, north], gain, sun,
+        data: undefined, image: props.data, bounds: [west, south, east, north], gain, sun, mono,
         // The tiles are Web Mercator: reprojected per pixel on the globe, as is on the flat map.
         _imageCoordinateSystem: "cartesian",
         textureParameters: { minFilter: "linear", magFilter: "linear" },

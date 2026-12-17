@@ -31,19 +31,17 @@ def _(mo):
     from the Icechunk store on Source Cooperative (`bkr/gmgi`). Each hour lands in the
     store about 2.5 hours after it was taken.
 
-    **1** to **5** switch looks, **G** switches between the globe and the flat map,
-    and the other keys work as in the GOES-East monitor.
+    **C** (or **1** and **2**) switches looks, **M** switches between the globe and
+    the flat Mercator map, and the other keys work as in the GOES-East monitor.
 
-    1. **IR clouds**: longwave infrared clouds over the city lights, day and night.
-    2. **IR + visible**: the gray visible band where the sun is up, infrared clouds at night.
-    3. **Night fog**: infrared clouds, plus low cloud and fog at night from shortwave
-       minus longwave infrared.
-    4. **Water vapor**: mid and upper level moisture on a ramp (viridis or blue).
-    5. **Blue Marble**: visible clouds over NASA's Blue Marble by day, infrared clouds
-       over the lights by night.
+    1. **Water vapor**: mid and upper level moisture on a ramp (viridis or blue),
+       coldest cloud tops in white.
+    2. **Water vapor over gray Earth**: the same ramp over NASA's Blue Marble in
+       grayscale, lit by the sun of the hour shown, with the city lights in gray at
+       night. Its opacity and the daylight brightness are sliders.
 
-    The bands are 8-bit display counts with no published temperature scale, so the
-    cloud and fog thresholds are set by eye.
+    Playback cross-fades from one hour to the next, and the sun moves with it. The
+    bands are 8-bit display counts with no published temperature scale.
     """
     )
     return

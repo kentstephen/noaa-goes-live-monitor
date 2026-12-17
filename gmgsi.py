@@ -63,6 +63,18 @@ def _lat(y: float) -> float:
     return float(np.degrees(2 * np.arctan(np.exp(y)) - np.pi / 2))
 
 
+def _fill_empty_columns(rgba: np.ndarray) -> None:
+    """In each band, a column that is 0 all the way down while both neighbors have data
+    (the grid wraps) gets their mean. It would draw as a line on the globe. A whole
+    meridian of 0 in the visible band at local midnight has empty neighbors too, so it stays."""
+    empty = ~rgba.any(axis=0)  # (columns, bands)
+    for b in range(rgba.shape[2]):
+        for c in np.flatnonzero(empty[:, b]):
+            left, right = (c - 1) % empty.shape[0], (c + 1) % empty.shape[0]
+            if not empty[left, b] and not empty[right, b]:
+                rgba[:, c, b] = ((rgba[:, left, b].astype(np.uint16) + rgba[:, right, b]) // 2).astype(np.uint8)
+
+
 class Store:
     """The open Icechunk repository: times, the grid, and one hour's bands."""
 
@@ -71,16 +83,17 @@ class Store:
         self.refresh()
         g = self.group
         lat = g["latitude"][:, 0].astype(np.float64)
-        lon = g["longitude"][0].astype(np.float64)
-        # Column 0 is a wrapped copy at 180; the grid proper starts at column 1.
-        self.col0 = 1
-        lon = lon[self.col0:]
-        dx = float(np.median(np.diff(lon)))
+        # Column 0 is labeled 180 E: it is the grid's westernmost column, at 180 W. The
+        # 4999 columns then cover 359.97 degrees, so the image is drawn from exactly 180 W
+        # to 180 E (stretched by 0.008%, under a pixel), which leaves no gap at the
+        # antimeridian on the globe. Some bands have a column that is empty all the way
+        # down (water vapor's column 1, just east of the antimeridian); read_hour fills it.
+        self.col0 = 0
         y = _merc(lat)
         dy = float(np.median(np.diff(y)))  # negative: rows run north to south
         self.grid = {
-            "nx": int(lon.size), "ny": int(lat.size),
-            "bounds": [float(lon[0] - dx / 2), _lat(y[-1] + dy / 2), float(lon[-1] + dx / 2), _lat(y[0] - dy / 2)],
+            "nx": int(g["longitude"].shape[1]), "ny": int(lat.size),
+            "bounds": [-180.0, _lat(y[-1] + dy / 2), 180.0, _lat(y[0] - dy / 2)],
         }
 
     def refresh(self) -> None:
@@ -95,6 +108,7 @@ class Store:
         g = self.group
         bands = list(pool.map(lambda v: g[v][i, :, self.col0:], BANDS))
         rgba = np.stack(bands, axis=-1)
+        _fill_empty_columns(rgba)
         notes = []
         if not bands[3].any():
             notes.append("visible band empty")

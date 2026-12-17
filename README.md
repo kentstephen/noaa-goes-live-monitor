@@ -14,7 +14,7 @@ uv run marimo run live.py      # or: uv run marimo edit live.py
 
 The map fills the window. **X** or **Esc** returns to the notebook, **F** is full
 screen, **Space** plays, **-** and **+** change the speed, **Left** and **Right** step,
-**L** follows the newest scan, **R** turns the rain tint on and off, **G** switches
+**L** follows the latest scan, **R** turns the rain tint on and off, **M** switches
 between the flat map and the globe, **H** hides the controls. The globe button is also
 in the top right.
 
