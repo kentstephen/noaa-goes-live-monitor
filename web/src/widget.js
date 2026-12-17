@@ -2,15 +2,19 @@
 // everything happens here: textures on the GPU, deck.gl-raster's mesh from the
 // satellite grid to Web Mercator, the picture composed per screen pixel, playback.
 
-import { Deck, MapView, WebMercatorViewport } from "@deck.gl/core";
+import { Deck, MapView, WebMercatorViewport, _GlobeView as GlobeView } from "@deck.gl/core";
 import { RasterLayer } from "@developmentseed/deck.gl-raster";
-import { GoesPicture, diskTriangulation, pictureProps, reprojection } from "./goes.js";
+import { GoesGlobeLayer, GoesPicture, diskTriangulation, pictureProps, reprojection } from "./goes.js";
 import { lightsLayer } from "./lights.js";
 import { CSS, CHROME_CSS, FIT_CLS, FONTS, ICON } from "./style.js";
 
 const EASTERN = "America/New_York";
-const DEFAULT_STYLE = { opacity: 1, texture: 0.9, fog: 1, lights: 1, day: true, ground: 0.85, rain: 1 };
+const DEFAULT_STYLE = { opacity: 1, texture: 0.9, fog: 1, lights: 1, day: true, ground: 0.85, rain: 0 };
+// Where R and the slider put the rain tint when it is turned on; off by default.
+const RAIN_ON = 1;
 const LIMITS = { minZoom: 2.5, maxZoom: 11 };
+// On the globe, zoomed out far enough to see the whole Earth.
+const GLOBE_LIMITS = { minZoom: 0, maxZoom: 11 };
 // The contiguous US, which the CONUS sector is built around.
 const HOME_BOX = [-125, 23, -66, 50];
 // Playback speeds, in scans shown per second; 6 is "1x".
@@ -69,7 +73,7 @@ function render({ model, el }) {
   }
 
   const st = {
-    fit: true, hideUi: false, over: false, moved: false, framed: false,
+    fit: true, hideUi: false, over: false, moved: false, framed: false, globe: false, view: null,
     style: { ...DEFAULT_STYLE },
     window: { hours: 1, end: null, step_min: 5, live: true }, fps: BASE_FPS,
     frames: new Map(),   // id -> { meta, night, day }
@@ -91,10 +95,11 @@ function render({ model, el }) {
 
   const tools = el_("div", "panel tools");
   const bFit = el_("button", "", ICON.shrink);
+  const bGlobe = el_("button", "", ICON.globe);
   const bFull = el_("button", "", ICON.full);
   bFull.title = "Full screen (F)";
   bFull.setAttribute("aria-label", "Full screen");
-  tools.append(bFit, bFull);
+  tools.append(bGlobe, bFit, bFull);
 
   const style = el_("div", "panel style");
   const head = el_("button", "head", `<span>Style</span>${ICON.chev}`);
@@ -133,9 +138,9 @@ function render({ model, el }) {
     slider("Fog", "fog", 0, 2, 0.05, "Strength of the pale blue low cloud and fog tint"),
     slider("City lights", "lights", 0, 2, 0.05, "Brightness of the VIIRS Black Marble lights"),
   ];
-  let rainWas = DEFAULT_STYLE.rain;
+  let rainWas = RAIN_ON;
   function toggleRain() {  // R: rain tint off, or back to where its slider was
-    if (st.style.rain > 0) { rainWas = st.style.rain; st.style.rain = 0; } else st.style.rain = rainWas || DEFAULT_STYLE.rain;
+    if (st.style.rain > 0) { rainWas = st.style.rain; st.style.rain = 0; } else st.style.rain = rainWas || RAIN_ON;
     const s = sliders.find((x) => x.key === "rain");
     s.inp.value = st.style.rain; s.v.textContent = s.fmt(st.style.rain);
     setStatus(st.style.rain > 0 ? "Rain on (R turns it off)" : "Rain off (R turns it on)");
@@ -153,7 +158,7 @@ function render({ model, el }) {
     update();
   };
   const keys = el_("div", "keys",
-    "<kbd>Space</kbd> play <kbd>-</kbd> <kbd>+</kbd> speed <kbd>←</kbd> <kbd>→</kbd> step <kbd>L</kbd> newest <kbd>R</kbd> rain <kbd>H</kbd> hide <kbd>X</kbd> notebook <kbd>F</kbd> full screen");
+    "<kbd>Space</kbd> play <kbd>-</kbd> <kbd>+</kbd> speed <kbd>←</kbd> <kbd>→</kbd> step <kbd>L</kbd> newest <kbd>R</kbd> rain <kbd>G</kbd> globe <kbd>H</kbd> hide <kbd>X</kbd> notebook <kbd>F</kbd> full screen");
   body.append(dayRow, bReset, keys);
   style.append(head, body);
   head.onclick = () => {
@@ -276,7 +281,7 @@ function render({ model, el }) {
 
   const status = el_("div", "status");
   const empty = el_("div", "empty", "Reading the newest scan from NOAA");
-  root.append(mapEl, el_("div", "scrim"), empty, clock, tools, style, strip, winPanel, status);
+  root.append(mapEl, empty, clock, tools, style, strip, winPanel, status);
   el.appendChild(root);
 
   // ---- map ------------------------------------------------------------------------------
@@ -295,22 +300,42 @@ function render({ model, el }) {
     layers: [],
     onDeviceInitialized: (device) => { st.device = device; want(); },
     onLoad: () => { st.device = st.device || deck.device; want(); },
+    onViewStateChange: ({ viewState }) => { st.view = viewState; return viewState; },
     onInteractionStateChange: (s) => { if (s.isDragging || s.isZooming || s.isPanning) st.moved = true; },
     getCursor: ({ isDragging }) => (isDragging ? "grabbing" : "grab"),
   });
+
+  // Flat Web Mercator or the globe, keeping the same place and zoom across the switch.
+  function setGlobe(on) {
+    st.globe = on;
+    const v = st.view || homeView(HOME_BOX, mapEl.clientWidth || innerWidth, mapEl.clientHeight || innerHeight);
+    const limits = on ? GLOBE_LIMITS : LIMITS;
+    const zoom = Math.max(limits.minZoom, Math.min(limits.maxZoom, v.zoom));
+    deck.setProps({
+      views: on ? new GlobeView({ resolution: 2 }) : new MapView({ repeat: false }),
+      initialViewState: { longitude: v.longitude, latitude: v.latitude, zoom, pitch: 0, bearing: 0, ...limits },
+    });
+    bGlobe.innerHTML = on ? ICON.flat : ICON.globe;
+    bGlobe.title = on ? "Flat map (G)" : "Globe (G)";
+    bGlobe.setAttribute("aria-label", bGlobe.title);
+    bGlobe.setAttribute("aria-pressed", String(on));
+    update();
+  }
+  bGlobe.onclick = () => setGlobe(!st.globe);
 
   function update() {
     const layers = [lightsLayer(st.style.lights)];
     const f = st.cur && st.frames.get(st.cur);
     if (f && st.reproj) {
-      layers.push(new RasterLayer({
-        id: "goes",
+      layers.push(new (st.globe ? GoesGlobeLayer : RasterLayer)({
+        id: st.globe ? "goes-globe" : "goes",
+        meta: f.meta,
         width: f.meta.grid.nx,
         height: f.meta.grid.ny,
         reprojectionFns: st.reproj,
         initialTriangulation: st.seed,
         renderPipeline: [{ module: GoesPicture, props: pictureProps(f.meta, f.night, f.day || st.dummyDay, f.rain || st.dummyRain, st.style) }],
-        coordinateSystem: "cartesian",
+        coordinateSystem: st.globe ? "lnglat" : "cartesian",
         maxError: 0.25,
       }));
     }
@@ -392,7 +417,8 @@ function render({ model, el }) {
     if (st.live || !st.cur) st.cur = newestLoaded();
     if (!st.framed && !st.moved && mapEl.clientWidth) {
       st.framed = true; // reframe once the widget's real size is known
-      deck.setProps({ initialViewState: homeView(HOME_BOX, mapEl.clientWidth, mapEl.clientHeight) });
+      st.view = homeView(HOME_BOX, mapEl.clientWidth, mapEl.clientHeight);
+      setGlobe(st.globe);
     }
     empty.style.display = "none";
     drawStrip();
@@ -605,6 +631,7 @@ function render({ model, el }) {
     else if (k === "+" || k === "=") stepSpeed(1);
     else if (k === "x" || k === "X") { st.fit = !st.fit; sizes(); }
     else if (k === "f" || k === "F") fullScreen();
+    else if (k === "g" || k === "G") setGlobe(!st.globe);
     else if (k === "h" || k === "H") { st.hideUi = !st.hideUi; root.classList.toggle("hide-ui", st.hideUi); }
     else if (k === "Escape" && winPanel.classList.contains("open")) openWin(false);
     else if (k === "Escape") {
@@ -622,6 +649,7 @@ function render({ model, el }) {
   model.on("change:status", onStatus);
   globalThis._goesLive = { st, deck, model, update, setWindow };
   sizes();
+  setGlobe(false);
   setPlaying(false);
   onRing();
   onStatus();

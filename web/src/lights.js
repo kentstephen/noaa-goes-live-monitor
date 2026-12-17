@@ -55,6 +55,8 @@ export function lightsLayer(gain) {
       const { west, south, east, north } = props.tile.bbox;
       return new LightsBitmapLayer(props, {
         data: undefined, image: props.data, bounds: [west, south, east, north], gain,
+        // The tiles are Web Mercator: reprojected per pixel on the globe, as is on the flat map.
+        _imageCoordinateSystem: "cartesian",
         textureParameters: { minFilter: "linear", magFilter: "linear" },
       });
     },

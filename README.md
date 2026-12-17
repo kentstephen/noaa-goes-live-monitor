@@ -14,8 +14,9 @@ uv run marimo run live.py      # or: uv run marimo edit live.py
 
 The map fills the window. **X** or **Esc** returns to the notebook, **F** is full
 screen, **Space** plays, **-** and **+** change the speed, **Left** and **Right** step,
-**L** follows the newest scan, **R** turns the rain tint on and off, **H** hides the
-controls.
+**L** follows the newest scan, **R** turns the rain tint on and off, **G** switches
+between the flat map and the globe, **H** hides the controls. The globe button is also
+in the top right.
 
 **Window** (bottom right) sets how far back playback goes, 1 to 24 hours, and when it
 ends: now, following new scans, or any past date and time. Scans are spaced so a
@@ -26,7 +27,7 @@ for 24.
 infrared temperature where night cloud begins (1 C by default). On cold nights clear
 frozen ground is colder than that and shows as a gray veil; lowering it to about -15
 to -20 C clears the ground, at the cost of hiding cloud warmer than the setting.
-**Rain** tints the clouds blue, day and night, where radar sees rain falling under them:
+**Rain** (off by default) tints the clouds blue, day and night, where radar sees rain falling under them:
 pale in light rain, deeper and more opaque in heavy rain, untouched where it is dry.
 The rain comes from NOAA's MRMS radar mosaic (rain rate every 2 minutes, 1 km), the
 file nearest the middle of each scan. It covers the US and its coastal waters only, so

@@ -6,6 +6,7 @@
 // axis, which keeps the shader's float32 arithmetic well conditioned.
 
 import Delaunator from "delaunator";
+import { RasterLayer } from "@developmentseed/deck.gl-raster";
 
 const TILE = 512; // deck.gl common space: one world is 512 units wide
 
@@ -105,6 +106,72 @@ export function diskTriangulation(meta) {
   });
   const d = Delaunator.from(pts);
   return { uvs: Array.from(d.coords), triangles: Array.from(d.triangles), halfedges: Array.from(d.halfedges) };
+}
+
+// ---- the globe ---------------------------------------------------------------------
+//
+// On a GlobeView, deck.gl-raster 0.10 meshes any raster as a uniform 32 x 32 grid in
+// longitude and latitude (its own stopgap) and has no way to leave out the part of the
+// grid that is off the disk. This layer meshes the grid itself instead: a finer uniform
+// grid, with every point past the limb pulled in toward the grid's center until it is
+// back on the disk, the same way diskTriangulation does. The texture coordinate moves
+// with the point, so the picture stays exactly in place and the space corner is cut off.
+
+const GLOBE_CELLS = 128; // cells along the grid's longer side
+
+export class GoesGlobeLayer extends RasterLayer {
+  static layerName = "GoesGlobeLayer";
+
+  // Same state RasterLayer._generateMesh leaves for its renderLayers.
+  _generateMesh() {
+    const { meta } = this.props;
+    const { nx, ny } = meta.grid;
+    const f = reprojection(meta), s = satellite(meta);
+    const scan = (u, v) => f.forwardTransform(u * nx, v * ny);
+    const ok = (u, v) => { const [x, y] = scan(u, v); return Number.isFinite(geosInverse(x / LIMB_MARGIN, y / LIMB_MARGIN, s)[0]); };
+    const cols = nx >= ny ? GLOBE_CELLS : Math.max(8, Math.round((GLOBE_CELLS * nx) / ny));
+    const rows = ny >= nx ? GLOBE_CELLS : Math.max(8, Math.round((GLOBE_CELLS * ny) / nx));
+    const n = (cols + 1) * (rows + 1);
+    const positions = new Float64Array(n * 3);
+    const texCoords = new Float32Array(n * 2);
+    for (let r = 0, i = 0; r <= rows; r++) {
+      for (let c = 0; c <= cols; c++, i++) {
+        let u = c / cols, v = r / rows;
+        if (!ok(u, v)) {
+          let lo = 0, hi = 1;
+          for (let k = 0; k < 40; k++) {
+            const t = (lo + hi) / 2;
+            if (ok(0.5 + t * (u - 0.5), 0.5 + t * (v - 0.5))) lo = t; else hi = t;
+          }
+          u = 0.5 + lo * (u - 0.5);
+          v = 0.5 + lo * (v - 0.5);
+        }
+        const [lon, lat] = geosInverse(...scan(u, v), s);
+        positions[i * 3] = (lon * 180) / Math.PI;
+        positions[i * 3 + 1] = (lat * 180) / Math.PI;
+        texCoords[i * 2] = u;
+        texCoords[i * 2 + 1] = v;
+      }
+    }
+    const indices = new Uint32Array(cols * rows * 6);
+    for (let r = 0, k = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const a = r * (cols + 1) + c, b = a + cols + 1;
+        indices.set([a, b, a + 1, a + 1, b, b + 1], k);
+        k += 6;
+      }
+    }
+    const high = new Float32Array(positions.length), low = new Float32Array(positions.length);
+    for (let i = 0; i < positions.length; i++) { high[i] = Math.fround(positions[i]); low[i] = positions[i] - high[i]; }
+    this.setState({
+      reprojector: undefined,
+      mesh: {
+        indices: { value: indices, size: 1 },
+        attributes: { POSITION: { value: high, size: 3 }, TEXCOORD_0: { value: texCoords, size: 2 } },
+      },
+      positions64Low: low,
+    });
+  }
 }
 
 // ---- the picture -------------------------------------------------------------------

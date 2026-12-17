@@ -36,10 +36,6 @@ export const CSS = `
 .gl button:focus-visible, .gl input:focus-visible { outline: 2px solid var(--fog); outline-offset: 2px; }
 
 /* The scan time: the one large thing on screen. */
-.gl .scrim {
-  position: absolute; left: 0; top: 0; width: min(720px, 90%); height: 210px; pointer-events: none;
-  background: radial-gradient(110% 100% at 0% 0%, rgba(7, 13, 24, 0.86) 0%, rgba(7, 13, 24, 0.62) 50%, rgba(7, 13, 24, 0) 85%);
-}
 .gl .clock {
   position: absolute; left: 22px; top: 16px; max-width: calc(100% - 140px);
   text-shadow: 0 1px 12px rgba(4, 9, 18, 0.9), 0 0 2px rgba(4, 9, 18, 0.8);
@@ -154,7 +150,6 @@ export const CSS = `
 .gl .keys { color: var(--ink-3); font-size: 12px; margin-top: 10px; line-height: 1.7; }
 .gl .keys kbd { font: 600 11px "Public Sans", sans-serif; color: var(--ink-2); border: 1px solid var(--edge); border-radius: 4px; padding: 0 4px; }
 .gl.hide-ui .panel, .gl.hide-ui .strip, .gl.hide-ui .status { display: none; }
-.gl.hide-ui .scrim { opacity: 0.6; }
 
 @media (max-width: 600px) {
   .gl .clock { left: 14px; top: 12px; }
@@ -175,5 +170,7 @@ export const ICON = {
   full: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M8 9.5V8h2M16 9.5V8h-2M8 14.5V16h2M16 14.5V16h-2"/></svg>',
   play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a.8.8 0 0 0 1.2.7l10.4-6.5a.8.8 0 0 0 0-1.4L9.2 4.8A.8.8 0 0 0 8 5.5z"/></svg>',
   pause: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="5" width="4" height="14" rx="1"/><rect x="13.5" y="5" width="4" height="14" rx="1"/></svg>',
+  globe: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.6 2.4 3.8 5.2 3.8 8.5s-1.2 6.1-3.8 8.5c-2.6-2.4-3.8-5.2-3.8-8.5s1.2-6.1 3.8-8.5z"/></svg>',
+  flat: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5.5" width="17" height="13" rx="1.5"/><path d="M3.5 12h17M9.5 5.5v13M14.5 5.5v13"/></svg>',
   chev: '<svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>',
 };
