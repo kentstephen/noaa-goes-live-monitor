@@ -132,6 +132,7 @@ export const CSS = `
 .gl .seg button { flex: 1; height: 30px; border-radius: 6px; color: var(--ink-2); font-weight: 500; white-space: nowrap; padding: 0 6px; }
 .gl .seg button:hover { color: var(--ink); }
 .gl .seg button[aria-pressed="true"] { background: rgba(158, 184, 217, 0.2); color: var(--ink); }
+.gl .lookname { color: var(--ink-2); font-size: 12px; line-height: 1.4; margin: 2px 0 6px; }
 .gl input[type=datetime-local] {
   flex: 1; min-width: 0; height: 34px; border-radius: 8px; border: 1px solid var(--edge);
   background: rgba(255,255,255,0.05); color: var(--ink); font: inherit; padding: 0 8px; color-scheme: dark;

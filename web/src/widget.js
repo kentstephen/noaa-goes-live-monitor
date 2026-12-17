@@ -6,6 +6,7 @@ import { Deck, MapView, WebMercatorViewport, _GlobeView as GlobeView } from "@de
 import { RasterLayer } from "@developmentseed/deck.gl-raster";
 import { GoesGlobeLayer, GoesPicture, diskTriangulation, pictureProps, reprojection } from "./goes.js";
 import { lightsLayer } from "./lights.js";
+import { LOOKS, blueMarbleLayer, gmgsiLayer, sunUniform } from "./gmgsi.js";
 import { CSS, CHROME_CSS, FIT_CLS, FONTS, ICON } from "./style.js";
 
 const EASTERN = "America/New_York";
@@ -27,6 +28,16 @@ const HOURS = [1, 3, 6, 12, 24];
 const STEP = { 1: 5, 3: 5, 6: 10, 12: 20, 24: 40 };
 // The first GOES-19 CONUS scans on NOAA's bucket (checkout position, 89.5 W).
 const FIRST_SCAN = "2024-10-10T00:00";
+
+// GMGSI (gmgsi.py): hourly global mosaic. Window hours -> minutes between frames; must
+// match STEPS in gmgsi.py. Its store starts 2026-07-22 15 UTC.
+const GM_HOURS = [6, 12, 24, 48, 72, 168];
+const GM_STEP = { 6: 60, 12: 60, 24: 60, 48: 120, 72: 180, 168: 420 };
+const GM_FIRST = "2026-07-22T12:00";
+const GM_STYLE = { look: 1, start: 0.45, opacity: 1, fog: 1, lights: 1, viridis: true };
+const CULL = "back";
+const GM_FLAT_LIMITS = { minZoom: 0.5, maxZoom: 9 };
+const hoursLabel = (h) => (h >= 48 && h % 24 === 0 ? `${h / 24} d` : `${h} h`);
 
 const fmtClock = new Intl.DateTimeFormat("en-US", { timeZone: EASTERN, hour: "numeric", minute: "2-digit" });
 const fmtShort = new Intl.DateTimeFormat("en-US", { timeZone: EASTERN, hour: "numeric", minute: "2-digit" });
@@ -58,6 +69,10 @@ const el_ = (tag, cls, html) => {
 };
 
 function render({ model, el }) {
+  const GM = model.get("source") === "gmgsi";
+  const DEF = GM ? GM_STYLE : DEFAULT_STYLE;
+  const WIN_HOURS = GM ? GM_HOURS : HOURS;
+  const WIN_STEP = GM ? GM_STEP : STEP;
   if (!document.getElementById("gl-doc-style")) {
     const s = document.createElement("style");
     s.id = "gl-doc-style";
@@ -74,8 +89,8 @@ function render({ model, el }) {
 
   const st = {
     fit: true, hideUi: false, over: false, moved: false, framed: false, globe: false, view: null,
-    style: { ...DEFAULT_STYLE },
-    window: { hours: 1, end: null, step_min: 5, live: true }, fps: BASE_FPS,
+    style: { ...DEF },
+    window: GM ? { hours: 24, end: null, step_min: 60, live: true } : { hours: 1, end: null, step_min: 5, live: true }, fps: BASE_FPS,
     frames: new Map(),   // id -> { meta, night, day }
     ring: [],            // what Python keeps, oldest first
     cur: null, live: true, playing: false, hold: 0,
@@ -115,9 +130,9 @@ function render({ model, el }) {
     const v = el_("span", "val", fmt(st.style[key]));
     inp.oninput = () => { st.style[key] = +inp.value; v.textContent = fmt(inp.value); update(); };
     inp.ondblclick = () => {  // double-click puts this one slider back where it started
-      st.style[key] = DEFAULT_STYLE[key];
-      inp.value = DEFAULT_STYLE[key];
-      v.textContent = fmt(DEFAULT_STYLE[key]);
+      st.style[key] = DEF[key];
+      inp.value = DEF[key];
+      v.textContent = fmt(DEF[key]);
       update();
     };
     inp.title = `${note}. Double-click to reset`;
@@ -126,7 +141,15 @@ function render({ model, el }) {
     body.append(row);
     return { inp, v, key, fmt };
   }
-  const sliders = [
+  const sliders = GM ? [
+    slider("Clouds start at", "start", 0.2, 0.8, 0.005,
+      "Longwave infrared count (0 to 255, higher is colder) where cloud starts to show. GMGSI counts have no " +
+      "published temperature scale. Raise it where cold clear ground (polar winter, high deserts at night) shows as cloud",
+      (x) => `${Math.round(+x * 255)}`),
+    slider("Cloud opacity", "opacity", 0.4, 1.6, 0.05, "How opaque the clouds are over what is underneath"),
+    slider("Fog", "fog", 0, 2, 0.05, "Strength of the pale blue low cloud and fog tint in the Night fog look"),
+    slider("City lights", "lights", 0, 2, 0.05, "Brightness of the VIIRS Black Marble lights"),
+  ] : [
     slider("Clouds start at", "ground", -40, 5, 0.05,
       "Infrared temperature where cloud starts to show at night. Warmer pixels are taken as clear ground. " +
       "Lower it on cold nights, when frozen clear ground is colder than 1 C; clouds warmer than this disappear too",
@@ -146,20 +169,46 @@ function render({ model, el }) {
     setStatus(st.style.rain > 0 ? "Rain on (R turns it off)" : "Rain off (R turns it on)");
     update();
   }
+  // GMGSI: the five looks (keys 1 to 5), and the water vapor ramp.
+  const lookSeg = el_("div", "seg looks");
+  const lookButtons = LOOKS.map((l) => {
+    const b = el_("button", "", `${l.key}`);
+    b.title = `${l.name} (${l.key}): ${l.note}`;
+    b.setAttribute("aria-label", l.name);
+    b.onclick = () => setLook(l.key);
+    lookSeg.append(b);
+    return b;
+  });
+  const lookName = el_("div", "lookname", "");
+  const lookRow = el_("div", "row"); lookRow.append(el_("label", "k", "Look"), lookSeg);
+  function setLook(k) {
+    st.style.look = k;
+    lookButtons.forEach((b, i) => b.setAttribute("aria-pressed", String(i + 1 === k)));
+    lookName.textContent = `${LOOKS[k - 1].name}: ${LOOKS[k - 1].note}.`;
+    setStatus(`${LOOKS[k - 1].name} (${k})`);
+    update();
+  }
+  const vRow = el_("label", "check", '<input type="checkbox" checked> Viridis for water vapor (off: blue ramp)');
+  const vBox = vRow.querySelector("input");
+  vBox.onchange = () => { st.style.viridis = vBox.checked; update(); };
+  if (GM) body.prepend(lookRow, lookName);
   const dayRow = el_("label", "check", '<input type="checkbox" checked> Day colors where the sun is up');
   dayRow.title = "Off shows the night styling everywhere, to tune it by day";
   const dayBox = dayRow.querySelector("input");
   dayBox.onchange = () => { st.style.day = dayBox.checked; update(); };
   const bReset = el_("button", "reset", "Reset style");
   bReset.onclick = () => {
-    st.style = { ...DEFAULT_STYLE };
+    const look = st.style.look;
+    st.style = { ...DEF };
     for (const s of sliders) { s.inp.value = st.style[s.key]; s.v.textContent = s.fmt(st.style[s.key]); }
     dayBox.checked = true;
-    update();
+    vBox.checked = true;
+    if (GM) setLook(look); else update();
   };
-  const keys = el_("div", "keys",
-    "<kbd>Space</kbd> play <kbd>-</kbd> <kbd>+</kbd> speed <kbd>←</kbd> <kbd>→</kbd> step <kbd>L</kbd> newest <kbd>R</kbd> rain <kbd>G</kbd> globe <kbd>H</kbd> hide <kbd>X</kbd> notebook <kbd>F</kbd> full screen");
-  body.append(dayRow, bReset, keys);
+  const keys = el_("div", "keys", GM
+    ? "<kbd>1</kbd> to <kbd>5</kbd> look <kbd>Space</kbd> play <kbd>-</kbd> <kbd>+</kbd> speed <kbd>←</kbd> <kbd>→</kbd> step <kbd>L</kbd> newest <kbd>G</kbd> globe <kbd>H</kbd> hide <kbd>X</kbd> notebook <kbd>F</kbd> full screen"
+    : "<kbd>Space</kbd> play <kbd>-</kbd> <kbd>+</kbd> speed <kbd>←</kbd> <kbd>→</kbd> step <kbd>L</kbd> newest <kbd>R</kbd> rain <kbd>G</kbd> globe <kbd>H</kbd> hide <kbd>X</kbd> notebook <kbd>F</kbd> full screen");
+  body.append(GM ? vRow : dayRow, bReset, keys);
   style.append(head, body);
   head.onclick = () => {
     const open = !style.classList.contains("open");
@@ -182,7 +231,7 @@ function render({ model, el }) {
   const winPanel = el_("div", "panel win");
   winPanel.setAttribute("role", "dialog");
   winPanel.setAttribute("aria-label", "Playback window");
-  const draft = { hours: 1, past: false };
+  const draft = { hours: st.window.hours, past: false };
   function seg(items, onPick) {
     const wrap = el_("div", "seg");
     const buttons = items.map(([value, text]) => {
@@ -193,7 +242,7 @@ function render({ model, el }) {
     });
     return { wrap, mark: (v) => buttons.forEach(([value, b]) => b.setAttribute("aria-pressed", String(value === v))) };
   }
-  const lenSeg = seg(HOURS.map((h) => [h, `${h} h`]), (h) => { draft.hours = h; drawDraft(); });
+  const lenSeg = seg(WIN_HOURS.map((h) => [h, hoursLabel(h)]), (h) => { draft.hours = h; drawDraft(); });
   const endSeg = seg([[false, "Now"], [true, "At a time"]], (past) => {
     draft.past = past;
     if (past && !atInput.value) {
@@ -204,7 +253,7 @@ function render({ model, el }) {
     drawDraft();
   });
   const atInput = el_("input");
-  Object.assign(atInput, { type: "datetime-local", min: FIRST_SCAN, step: 300 });
+  Object.assign(atInput, { type: "datetime-local", min: GM ? GM_FIRST : FIRST_SCAN, step: GM ? 3600 : 300 });
   atInput.setAttribute("aria-label", "Window ends at, in this computer's time");
   atInput.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter") applyWindow(); });
   atInput.addEventListener("input", () => drawDraft());
@@ -225,9 +274,10 @@ function render({ model, el }) {
     lenSeg.mark(draft.hours);
     endSeg.mark(draft.past);
     r3.style.display = draft.past ? "flex" : "none";
-    const step = STEP[draft.hours];
+    const step = WIN_STEP[draft.hours];
     const n = Math.round((draft.hours * 60) / step);
-    let note = `One scan every ${step} min, ${n} scans.`;
+    let note = GM ? `One hour every ${step / 60} h, ${n} frames. GMGSI posts each hour about 2.5 h late.`
+      : `One scan every ${step} min, ${n} scans.`;
     const end = draftEnd();
     let ok = true;
     if (draft.past && !end) { note = "Pick the date and time the window ends."; ok = false; }
@@ -254,7 +304,7 @@ function render({ model, el }) {
     setPlaying(false);
     st.live = !end;
     st.cur = null;
-    st.window = { hours, end: end ? end.toISOString() : null, step_min: STEP[hours], live: !end };
+    st.window = { hours, end: end ? end.toISOString() : null, step_min: WIN_STEP[hours], live: !end };
     st.asked = true;
     model.set("window", JSON.stringify({ hours, end: st.window.end }));
     model.save_changes();
@@ -270,8 +320,8 @@ function render({ model, el }) {
   function drawWinUi() {
     const w = st.window;
     bWin.innerHTML = w.live
-      ? `<span>Last ${w.hours} h</span>`
-      : `<span>${w.hours} h to ${fmtDay.format(new Date(w.end))}</span>`;
+      ? `<span>Last ${hoursLabel(w.hours)}</span>`
+      : `<span>${hoursLabel(w.hours)} to ${fmtDay.format(new Date(w.end))}</span>`;
     bWin.title = "Change how far back playback goes, or look at a past window";
     bWin.classList.toggle("past", !w.live);
     bNewest.querySelector(".txt").textContent = w.live ? "Newest" : "Back to live";
@@ -280,7 +330,7 @@ function render({ model, el }) {
   }
 
   const status = el_("div", "status");
-  const empty = el_("div", "empty", "Reading the newest scan from NOAA");
+  const empty = el_("div", "empty", GM ? "Opening GMGSI on Source Cooperative" : "Reading the newest scan from NOAA");
   root.append(mapEl, empty, clock, tools, style, strip, winPanel, status);
   el.appendChild(root);
 
@@ -292,10 +342,15 @@ function render({ model, el }) {
       });
     return { longitude: v.longitude, latitude: v.latitude, zoom: v.zoom, pitch: 0, bearing: 0, ...LIMITS };
   }
+  // GOES: the contiguous US on the flat map. GMGSI: the whole globe, the Americas in front.
+  function home(w, h) {
+    if (!GM) return homeView(HOME_BOX, w, h);
+    return { longitude: -70, latitude: 15, zoom: Math.log2((Math.max(h, 240) * 0.92) / 410) + 1.2, pitch: 0, bearing: 0, ...GLOBE_LIMITS };
+  }
   const deck = new Deck({
     parent: mapEl,
     views: new MapView({ repeat: false }),
-    initialViewState: homeView(HOME_BOX, innerWidth, innerHeight),
+    initialViewState: home(innerWidth, innerHeight),
     controller: { inertia: 250, dragRotate: false, touchRotate: false },
     layers: [],
     onDeviceInitialized: (device) => { st.device = device; want(); },
@@ -308,8 +363,8 @@ function render({ model, el }) {
   // Flat Web Mercator or the globe, keeping the same place and zoom across the switch.
   function setGlobe(on) {
     st.globe = on;
-    const v = st.view || homeView(HOME_BOX, mapEl.clientWidth || innerWidth, mapEl.clientHeight || innerHeight);
-    const limits = on ? GLOBE_LIMITS : LIMITS;
+    const v = st.view || home(mapEl.clientWidth || innerWidth, mapEl.clientHeight || innerHeight);
+    const limits = on ? GLOBE_LIMITS : GM ? GM_FLAT_LIMITS : LIMITS;
     const zoom = Math.max(limits.minZoom, Math.min(limits.maxZoom, v.zoom));
     deck.setProps({
       views: on ? new GlobeView({ resolution: 2 }) : new MapView({ repeat: false }),
@@ -323,9 +378,26 @@ function render({ model, el }) {
   }
   bGlobe.onclick = () => setGlobe(!st.globe);
 
+  // On the globe every layer lies on the same sphere with its own triangles, so the depth
+  // test makes them fight (a diamond pattern). There, the far side is culled and layers
+  // are drawn in order without the depth test.
+  const surface = () => (st.globe ? { cullMode: CULL, depthCompare: "always", depthWriteEnabled: false } : undefined);
+
   function update() {
-    const layers = [lightsLayer(st.style.lights)];
     const f = st.cur && st.frames.get(st.cur);
+    const sp = surface();
+    if (GM) {
+      const look = st.style.look;
+      // City lights are a night picture: in every look they fade out where the sun is up.
+      const fade = !!f;
+      const layers = [];
+      if (look === 5) layers.push(blueMarbleLayer(sp));
+      if (look !== 4) layers.push(lightsLayer(st.style.lights, fade ? sunUniform(f.meta, 1) : undefined, sp));
+      if (f) layers.push(gmgsiLayer(f, st.style, st.globe, sp));
+      deck.setProps({ layers });
+      return;
+    }
+    const layers = [lightsLayer(st.style.lights, undefined, sp)];
     if (f && st.reproj) {
       layers.push(new (st.globe ? GoesGlobeLayer : RasterLayer)({
         id: st.globe ? "goes-globe" : "goes",
@@ -336,6 +408,7 @@ function render({ model, el }) {
         initialTriangulation: st.seed,
         renderPipeline: [{ module: GoesPicture, props: pictureProps(f.meta, f.night, f.day || st.dummyDay, f.rain || st.dummyRain, st.style) }],
         coordinateSystem: st.globe ? "lnglat" : "cartesian",
+        parameters: sp,
         maxError: 0.25,
       }));
     }
@@ -375,6 +448,13 @@ function render({ model, el }) {
         if (!res.ok) throw new Error(`${kind} band download answered ${res.status}`);
         return new Uint8Array(await res.arrayBuffer());
       };
+      if (GM) {
+        const bands = await get("bands");
+        if (!st.ring.some((x) => x.id === r.id)) return;
+        await addGmFrame(r.meta, bands);
+        st.failed.delete(r.id);
+        return;
+      }
       const night = await get("night");
       const day = r.meta.has_day ? await get("day") : null;
       const rain = r.meta.has_rain ? await get("rain") : null;
@@ -389,6 +469,24 @@ function render({ model, el }) {
       st.loading.delete(r.id);
       want();
     }
+  }
+
+  async function addGmFrame(meta, bands) {
+    const { nx, ny } = meta.grid;
+    const data = await inflate(bands, true);
+    if (data.length !== nx * ny * 4) throw new Error(`bands have ${data.length} values, not ${nx * ny * 4}`);
+    if (st.frames.has(meta.id)) return;
+    st.frames.set(meta.id, { meta, tex: st.device.createTexture({ format: "rgba8unorm", width: nx, height: ny, data, ...texOpts }) });
+    if (st.live || !st.cur) st.cur = newestLoaded();
+    if (!st.framed && !st.moved && mapEl.clientWidth) {
+      st.framed = true;
+      st.view = home(mapEl.clientWidth, mapEl.clientHeight);
+      setGlobe(st.globe);
+    }
+    empty.style.display = "none";
+    drawStrip();
+    update();
+    tickClock();
   }
 
   async function addFrame(meta, night, day, rain) {
@@ -417,7 +515,7 @@ function render({ model, el }) {
     if (st.live || !st.cur) st.cur = newestLoaded();
     if (!st.framed && !st.moved && mapEl.clientWidth) {
       st.framed = true; // reframe once the widget's real size is known
-      st.view = homeView(HOME_BOX, mapEl.clientWidth, mapEl.clientHeight);
+      st.view = home(mapEl.clientWidth, mapEl.clientHeight);
       setGlobe(st.globe);
     }
     empty.style.display = "none";
@@ -448,7 +546,7 @@ function render({ model, el }) {
       if (st.cur === id) st.cur = null;
       st.frames.delete(id);
       // Destroyed after the next draw, which no longer uses them.
-      requestAnimationFrame(() => requestAnimationFrame(() => { f.night.destroy(); f.day?.destroy(); f.rain?.destroy(); }));
+      requestAnimationFrame(() => requestAnimationFrame(() => dropFrame(f)));
       dropped = true;
     }
     if (!st.cur || st.live) st.cur = newestLoaded();
@@ -457,6 +555,8 @@ function render({ model, el }) {
     drawStrip();
     tickClock();
   }
+
+  function dropFrame(f) { f.night?.destroy(); f.day?.destroy(); f.rain?.destroy(); f.tex?.destroy(); }
 
   const loadedIds = () => st.ring.map((r) => r.id).filter((id) => st.frames.has(id));
   const newestLoaded = () => loadedIds().at(-1) ?? [...st.frames.keys()].sort().at(-1) ?? null;
@@ -514,7 +614,7 @@ function render({ model, el }) {
   function setPlaying(on) {
     st.playing = on;
     bPlay.innerHTML = on ? ICON.pause : ICON.play;
-    bPlay.title = on ? "Pause (Space)" : "Play the last hour (Space)";
+    bPlay.title = on ? "Pause (Space)" : "Play the window (Space)";
     bPlay.setAttribute("aria-label", bPlay.title);
     clearInterval(timer);
     if (!on) return;
@@ -557,13 +657,15 @@ function render({ model, el }) {
     if (!f) { cT.textContent = ""; cD.textContent = ""; cAge.textContent = ""; return; }
     const t = new Date(f.meta.start);
     cT.innerHTML = `${fmtClock.format(t)}<small>${zoneName(t)}</small>`;
-    cD.textContent = `${fmtDate.format(t)}, GOES-East`;
+    cD.textContent = `${fmtDate.format(t)}, ${GM ? "GMGSI global mosaic" : "GOES-East"}`;
     const newest = st.ring.at(-1);
     if (!st.window.live) {
       const last = newest ? Date.parse(newest.start) : t.getTime();
       cAge.textContent = last > t.getTime()
         ? `Past window, ${span((last - t.getTime()) / 1000)} before its last scan.`
         : "Past window, its last scan.";
+    } else if (GM && newest && newest.id === st.cur) {
+      cAge.innerHTML = `Newest hour, <b>${span((Date.now() - t.getTime()) / 1000)} old</b>. GMGSI posts each hour about 2.5 h late.`;
     } else if (newest && newest.id === st.cur) {
       const age = (Date.now() - Date.parse(f.meta.end)) / 1000;
       const due = CADENCE_S - age;
@@ -571,7 +673,7 @@ function render({ model, el }) {
       const next = due > 15 ? `Next due in about ${mins} min.` : due > -60 ? "Next due now." : `Next is ${span(-due)} late.`;
       cAge.innerHTML = `Scan ended <b>${span(age)} ago</b>. ${next}`;
     } else if (newest) {
-      cAge.textContent = `${span((Date.parse(newest.start) - t.getTime()) / 1000)} before the newest scan.`;
+      cAge.textContent = `${span((Date.parse(newest.start) - t.getTime()) / 1000)} before the newest ${GM ? "hour" : "scan"}.`;
     }
     cAge.classList.toggle("live", st.live);
   }
@@ -626,7 +728,8 @@ function render({ model, el }) {
     else if (k === "ArrowLeft") { setPlaying(false); step(-1); }
     else if (k === "ArrowRight") { setPlaying(false); step(1); }
     else if (k === "l" || k === "L") goNewest();
-    else if (k === "r" || k === "R") toggleRain();
+    else if (!GM && (k === "r" || k === "R")) toggleRain();
+    else if (GM && k >= "1" && k <= "5") setLook(+k);
     else if (k === "-" || k === "_") stepSpeed(-1);
     else if (k === "+" || k === "=") stepSpeed(1);
     else if (k === "x" || k === "X") { st.fit = !st.fit; sizes(); }
@@ -649,7 +752,8 @@ function render({ model, el }) {
   model.on("change:status", onStatus);
   globalThis._goesLive = { st, deck, model, update, setWindow };
   sizes();
-  setGlobe(false);
+  setGlobe(GM);
+  if (GM) setLook(st.style.look);
   setPlaying(false);
   onRing();
   onStatus();
@@ -664,7 +768,7 @@ function render({ model, el }) {
     ro.disconnect();
     clearInterval(timer);
     clearInterval(clockTimer);
-    for (const f of st.frames.values()) { f.night.destroy(); f.day?.destroy(); f.rain?.destroy(); }
+    for (const f of st.frames.values()) dropFrame(f);
     st.dummyDay?.destroy();
     st.dummyRain?.destroy();
     try { deck.finalize(); } catch {}
